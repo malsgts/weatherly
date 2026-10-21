@@ -2,6 +2,10 @@
 
 A calm, responsive local-weather app, with a complete development deployment path using GitHub, Terraform, Amazon EKS, ECR, and Argo CD.
 
+**Live app:** [Open Weatherly](https://d3gn34ccnvls1q.cloudfront.net/)
+
+**Private repository:** [malsgts/weatherly](https://github.com/malsgts/weatherly)
+
 ## App
 
 - Current temperature, feels-like temperature, humidity, wind, rain probability, and UV index.
