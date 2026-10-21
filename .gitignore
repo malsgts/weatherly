@@ -1,0 +1,16 @@
+node_modules/
+.DS_Store
+.tools/
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+terraform.tfvars
+*.tfvars.json
+backend.generated.tf
+backend.hcl
+.env
+.env.*
+!*.example
+artifacts/
+*.log

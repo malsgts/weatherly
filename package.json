@@ -1,0 +1,14 @@
+{
+  "name": "weatherly",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A little clarity for your day. Local weather, hourly outlook, and a seven-day forecast.",
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node --watch server.mjs",
+    "test": "node --test",
+    "check": "node --check server.mjs && node --check public/app.js && node --check public/weather.js"
+  },
+  "engines": { "node": ">=22" }
+}

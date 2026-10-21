@@ -1,0 +1,10 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: weatherly
+resources:
+  - ../../base
+# CI replaces this placeholder with an immutable ECR digest on deploy/dev.
+images:
+  - name: weatherly
+    newName: weatherly
+    newTag: bootstrap

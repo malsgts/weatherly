@@ -1,0 +1,43 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: weatherly
+  namespace: argocd
+spec:
+  description: Development weather app
+  sourceRepos:
+    - 'git@github.com:malsgts/weatherly.git'
+  destinations:
+    - namespace: weatherly
+      server: https://kubernetes.default.svc
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: apps
+      kind: Deployment
+    - group: ''
+      kind: Service
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: weatherly
+  namespace: argocd
+spec:
+  project: weatherly
+  source:
+    repoURL: 'git@github.com:malsgts/weatherly.git'
+    targetRevision: codex/deploy-dev
+    path: gitops/overlays/dev
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: weatherly
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 2m

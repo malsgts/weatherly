@@ -1,0 +1,126 @@
+# Weatherly
+
+A calm, responsive local-weather app, with a complete development deployment path using GitHub, Terraform, Amazon EKS, ECR, and Argo CD.
+
+## App
+
+- Current temperature, feels-like temperature, humidity, wind, rain probability, and UV index.
+- City search, quick locations, and opt-in browser geolocation.
+- A 24-hour outlook, seven-day forecast, sunrise, sunset, and daylight duration.
+- Celsius/Fahrenheit and km/h/mph switching; remembered city and units.
+- Location-aware time zones, daylight-saving-safe calendar labels, loading/error states, and retries.
+- Live data from [Open-Meteo](https://open-meteo.com/) and city data from [GeoNames](https://www.geonames.org/).
+
+The app uses Open-Meteo's free, noncommercial API for this development project. A commercial release needs an appropriate API agreement. Coordinates are sent to Open-Meteo only to request weather; browser geolocation is requested only when the visitor clicks **Use my location**. No database or user accounts are needed. Preferences stay in the visitor's browser.
+
+## Local development
+
+Requires Node.js 22 or newer. There are no npm dependencies.
+
+```sh
+npm start
+# http://localhost:4173
+npm run check
+npm test
+```
+
+For automatic server restarts, use `npm run dev`. Health check: `GET /healthz`.
+
+```sh
+docker build -t weatherly:local .
+docker run --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+  -p 8080:8080 weatherly:local
+```
+
+## AWS architecture
+
+```mermaid
+flowchart LR
+  GitHub[GitHub main] --> CI[GitHub Actions: test and build]
+  CI --> ECR[Amazon ECR: immutable image]
+  CI --> GitOps[Git branch: codex/deploy-dev]
+  GitOps --> Argo[Argo CD]
+  Argo --> EKS[EKS app Deployment]
+  ECR --> EKS
+  Browser --> CF[CloudFront HTTPS]
+  CF --> ALB[Application Load Balancer]
+  ALB --> EKS
+```
+
+Terraform owns the VPC, public subnets, EKS cluster/node group/add-ons, encrypted node disks, ECR, ALB, CloudFront, and cluster audit logging. Argo CD owns only the app Deployment and Service. A stable NodePort connects the Terraform-managed ALB target group to the managed node group's Auto Scaling group, so this small development setup does not require another load balancer controller.
+
+The single `t3.medium` node is intentionally **not highly available**. Its public subnet avoids a NAT gateway charge. No SSH access is configured; application NodePort traffic is allowed only from the ALB. The Kubernetes API accepts public traffic only from the configured administrator `/32` and also has a private endpoint. CloudFront provides HTTPS without requiring a custom domain. Traffic from CloudFront to the ALB uses HTTP and is restricted to CloudFront's origin-facing prefix list; use TLS to the origin with a custom domain/certificate for a production deployment.
+
+Two app replicas share the development node. The app runs without root, Linux capabilities, a writable root filesystem, or a mounted Kubernetes service account token. Startup, readiness, and liveness probes support rolling updates. Browser geolocation works over the CloudFront HTTPS address or localhost.
+
+### Cost and lifecycle
+
+Plan for approximately **US$130–160/month at low traffic**, before taxes/credits, with the development cluster running continuously. This is an estimate, not a quote: EKS standard-support control plane alone is $0.10/hour (about $73 for 730 hours); EC2, ALB, public IPv4, disk, logging, registry storage, and traffic are additional. Check [EKS pricing](https://aws.amazon.com/eks/pricing/), [EC2 pricing](https://aws.amazon.com/ec2/pricing/on-demand/), [ELB pricing](https://aws.amazon.com/elasticloadbalancing/pricing/), and [VPC pricing](https://aws.amazon.com/vpc/pricing/). The configuration opts into standard Kubernetes support, avoiding automatic enrollment in paid extended support.
+
+Destroy the cluster stack when finished to stop its recurring charges. Scaling nodes to zero does not stop EKS control-plane or ALB charges. Bootstrap state storage and identities are managed separately and the state bucket has deletion protection.
+
+## Deployment
+
+Prerequisites: AWS CLI with an authorized bootstrap identity, GitHub CLI signed in with repository/workflow access, kubectl, Docker, and Terraform >=1.10. The checked-in installer downloads Terraform 1.17.0 from HashiCorp and verifies its published SHA-256 checksum. No long-lived AWS credentials are stored in GitHub.
+
+1. Create a private GitHub repository and initialize this directory as its own Git repository on `main`. Keep `.tools/`, `artifacts/`, local variables, state, and plan files out of Git.
+2. Install Terraform and initialize the bootstrap stack:
+
+```sh
+bash scripts/install-terraform.sh
+.tools/terraform -chdir=infra/bootstrap init
+.tools/terraform -chdir=infra/bootstrap plan \
+  -var='github_repository=OWNER/REPO' -out=bootstrap.tfplan
+.tools/terraform -chdir=infra/bootstrap apply bootstrap.tfplan
+```
+
+If the account already has GitHub's OIDC provider, supply `existing_github_oidc_provider_arn` in the bootstrap plan to reuse it. Do not create a duplicate provider. Bootstrap creates encrypted/versioned private state storage, the cluster/node roles, an ECR-only build role, and a separate elevated infrastructure role trusted only by this repository's `main` branch. The infrastructure role has broad EC2/ELB/CloudFront management permissions and should be used in a **dedicated development AWS account**. It cannot edit the bootstrap roles and may pass only the fixed cluster/node roles.
+
+3. Configure the project and migrate the bootstrap state after the bucket exists:
+
+```sh
+node scripts/configure.mjs OWNER/REPO
+# This discovers your public IPv4 address. Pass an explicit IP/32 as a second argument if needed.
+.tools/terraform -chdir=infra/bootstrap init -migrate-state -force-copy \
+  -backend-config='bucket=STATE_BUCKET_FROM_BOOTSTRAP' \
+  -backend-config='key=bootstrap/dev.tfstate' \
+  -backend-config='region=us-east-1' \
+  -backend-config='encrypt=true' \
+  -backend-config='use_lockfile=true'
+.tools/terraform -chdir=infra/cluster init -backend-config=backend.hcl
+.tools/terraform -chdir=infra/cluster plan -out=deployment.tfplan
+.tools/terraform -chdir=infra/cluster apply deployment.tfplan
+```
+
+The bootstrap backend declaration is generated locally and ignored by Git to permit the first initialization before the bucket exists. When restoring on another machine, recreate it and initialize against the same bucket/key. Treat state as sensitive and preserve S3 version history. Subsequent infrastructure plans use native S3 locking.
+
+4. Set GitHub repository variables, commit the source/configuration, and push `main`:
+
+```sh
+node scripts/configure-github.mjs
+git add .
+git commit -m 'Build Weatherly with AWS Kubernetes GitOps deployment'
+git push -u origin main
+```
+
+The App workflow tests the code, builds/pushes a Linux/amd64 image, and commits its immutable digest to `codex/deploy-dev`. The build role has no Kubernetes deployment permissions. Actions are pinned to commit SHAs. Dependabot proposes dependency updates.
+
+5. After the initial App workflow succeeds, bootstrap Argo CD and its read-only deploy key:
+
+```sh
+node scripts/bootstrap-argocd.mjs
+.tools/terraform -chdir=infra/cluster output -raw app_url
+```
+
+This installs pinned Argo CD v3.5.6, creates the app namespace with restricted Pod Security, registers a read-only GitHub deploy key, pipes the key into a Kubernetes Secret without logging it, and applies a scoped Argo CD project/application. Local kubeconfig and the key stay under ignored `artifacts/`. Argo CD's interface stays private inside the cluster.
+
+## Ongoing changes
+
+- **App release:** merge tested source changes into `main`. Actions builds the image and updates `codex/deploy-dev`; Argo CD automatically synchronizes it and corrects drift.
+- **App rollback:** revert the corresponding deployment commit on `codex/deploy-dev` to restore its earlier image digest. ECR images do not expire automatically, so previous releases remain pullable.
+- **Infrastructure:** pull requests validate Terraform without AWS credentials. Run the Infrastructure workflow on `main` with `plan`, inspect its output, then explicitly dispatch `apply` when ready. Each apply generates and applies a saved plan in the same job. Infrastructure has no continuous reconciliation controller; run plans to detect cloud drift.
+- **Admin IP change:** update `admin_cidr` in ignored `infra/cluster/terraform.tfvars.json` and `EKS_ADMIN_CIDR` in GitHub, then apply the cluster stack using the AWS API.
+- **Argo CD UI:** `KUBECONFIG=artifacts/kubeconfig kubectl -n argocd port-forward svc/argocd-server 8443:443`. Retrieve its initial admin password privately from the cluster; do not post it in logs.
+- **Teardown:** inspect a destroy plan, then run `.tools/terraform -chdir=infra/cluster destroy`. This intentionally removes the app infrastructure and ECR images. Keep bootstrap identities and state storage until their retention is no longer needed.
+
+Production work would add private worker subnets, multiple nodes/AZs, restricted workload identities, origin TLS, budget alerts, and a reviewed production promotion process.

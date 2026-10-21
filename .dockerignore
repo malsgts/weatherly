@@ -1,0 +1,11 @@
+.git
+.github
+.tools
+infra
+gitops
+scripts
+test
+artifacts
+node_modules
+*.log
+.env*

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#153e33" />
+  <meta name="description" content="A little clarity for your day. Explore your local weather, an hourly outlook, and a seven-day forecast with Weatherly." />
+  <title>Weatherly — A little clarity for your day</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;450;500;550;600;650;700&family=Manrope:wght@400;500;600;650;700;750;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to weather</a>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Main navigation">
+      <a class="brand" href="/" aria-label="Weatherly home"><img src="/favicon.svg" width="37" height="37" alt="" /><span>weatherly<span class="brand-dot">.</span></span></a>
+      <div class="sidebar-label">YOUR DAILY OUTLOOK</div>
+      <nav><a class="nav-item active" href="#overview" aria-current="page"><span data-icon="grid"></span>Overview<span class="nav-dot"></span></a><a class="nav-item" href="#hourly"><span data-icon="clock"></span>Hourly forecast</a><a class="nav-item" href="#weekly"><span data-icon="calendar"></span>7-day forecast</a></nav>
+      <div class="sidebar-divider"></div>
+      <div class="sidebar-label locations-label">QUICK LOCATIONS <span data-icon="pin"></span></div>
+      <div id="quick-locations" class="quick-locations"></div>
+      <div class="sidebar-bottom"><div class="little-sun" data-icon="sun"></div><h3>Make room for outside.</h3><p>A little weather wisdom.<br>A better kind of day.</p><div class="sidebar-leaf">✳</div></div>
+      <a class="source-link" href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer"><span class="status-dot"></span> Weather by Open-Meteo <span>↗</span></a>
+    </aside>
+    <div class="page">
+      <header class="topbar">
+        <div class="search-wrap"><span data-icon="search"></span><label class="sr-only" for="city-search">Search for a city</label><input id="city-search" placeholder="Search for a city..." autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="search-results" aria-expanded="false" /><kbd>/</kbd><div id="search-results" class="search-results" role="listbox" aria-label="City suggestions" hidden></div></div>
+        <div class="topbar-actions"><button id="locate" class="location-button" type="button"><span data-icon="locate"></span><span>Use my location</span></button><div class="unit-switch" role="group" aria-label="Temperature units"><button type="button" data-unit="c" aria-pressed="true">°C</button><button type="button" data-unit="f" aria-pressed="false">°F</button></div></div>
+      </header>
+      <main id="main">
+        <section id="overview" class="page-heading"><div><div class="eyebrow">A LITTLE CLARITY FOR YOUR DAY</div><h1>Your weather, at a glance<span>.</span></h1><p>Look up. Head out. We’ll help you plan the rest.</p></div><div class="today-date"><span data-icon="calendar"></span><span id="today-date"></span></div></section>
+        <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+        <div id="weather-content" aria-busy="true">
+          <div class="overview-grid">
+            <section class="current-card" aria-label="Current weather"><div class="current-top"><span class="current-label"><span data-icon="pin"></span><span id="location-name">Guatemala City</span></span><span class="live-badge"><span></span><span id="live-label">Loading</span></span></div><p id="location-detail" class="location-detail">Guatemala · Your local outlook</p><div class="current-middle"><div><div class="current-temp"><span id="temperature">—</span><span class="temperature-unit">°</span></div><p id="condition">Finding your forecast…</p><p class="feels-like">Feels like <span id="feels-like">—</span><span class="current-range">H: <span id="high">—</span> <span class="range-separator">/</span> L: <span id="low">—</span></span></p></div><div id="hero-weather" class="hero-weather" aria-hidden="true"></div></div><div class="current-bottom"><span><span data-icon="clock"></span><span id="updated-at">Connecting to Open-Meteo</span></span><button id="refresh" type="button" aria-label="Refresh weather"><span data-icon="refresh"></span></button></div><div class="hero-circle circle-one"></div><div class="hero-circle circle-two"></div></section>
+            <section class="highlights" aria-label="Today's weather highlights"><div class="section-heading"><h2>Today’s highlights</h2><span class="muted small">The details that matter</span></div><div class="highlight-grid"><article class="metric-card"><div class="metric-title"><span>Wind speed</span><span data-icon="wind"></span></div><div class="metric-value"><span id="wind">—</span><small id="wind-unit">km/h</small></div><div class="metric-foot"><span class="direction-arrow">↗</span><span id="wind-description">Waiting for weather</span></div></article><article class="metric-card"><div class="metric-title"><span>Humidity</span><span data-icon="drop"></span></div><div class="metric-value"><span id="humidity">—</span><small>%</small></div><div class="humidity-track"><span id="humidity-fill"></span></div><div class="metric-foot" id="humidity-description">Waiting for weather</div></article><article class="metric-card"><div class="metric-title"><span>Chance of rain</span><span data-icon="umbrella"></span></div><div class="metric-value"><span id="rain">—</span><small>%</small></div><div class="metric-foot" id="rain-description">Today’s highest probability</div></article><article class="metric-card"><div class="metric-title"><span>UV index</span><span data-icon="sun"></span></div><div class="metric-value"><span id="uv">—</span><small id="uv-label">—</small></div><div class="uv-track"><span id="uv-marker"></span></div><div class="metric-foot" id="uv-description">Today’s peak UV</div></article></div></section>
+          </div>
+          <section id="hourly" class="panel hourly-panel"><div class="section-heading"><div><h2>The next 24 hours</h2><p class="section-subtitle">A little foresight goes a long way.</p></div><div class="hour-controls"><button id="hours-prev" type="button" aria-label="Earlier hours"><span data-icon="chevron-left"></span></button><button id="hours-next" type="button" aria-label="Later hours"><span data-icon="chevron-right"></span></button></div></div><div id="hourly-list" class="hourly-list"><div class="empty-state">Your hourly forecast is on its way.</div></div></section>
+          <div class="bottom-grid"><section id="weekly" class="panel weekly-panel"><div class="section-heading"><div><h2>A week of possibilities</h2><p class="section-subtitle">Your 7-day forecast</p></div><span data-icon="calendar" class="muted"></span></div><div id="daily-list" class="daily-list"><div class="empty-state">Bringing your week into view.</div></div></section><section class="panel daylight-panel" aria-label="Sunrise and sunset"><div class="section-heading"><h2>Chasing daylight</h2><span data-icon="sun" class="muted"></span></div><p class="section-subtitle">A little more time under the sky.</p><div class="sun-arc"><svg viewBox="0 0 320 158" aria-hidden="true"><defs><linearGradient id="sunrise-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#efdba2" stop-opacity=".6"/><stop offset="100%" stop-color="#efdba2" stop-opacity="0"/></linearGradient></defs><path d="M 20 137 A 140 115 0 0 1 300 137 L 20 137" fill="url(#sunrise-fill)"/><path d="M 20 137 A 140 115 0 0 1 300 137" fill="none" stroke="#dfc779" stroke-width="2" stroke-dasharray="5 6"/><path d="M 8 137 H 312" stroke="#dfe5df" stroke-width="1"/><g id="sun-position" transform="translate(160 22)"><circle r="14" fill="#f9f7ed"/><circle r="8" fill="#e8b64a"/><g stroke="#e8b64a" stroke-width="1.5"><path d="M0-17v-4M0 17v4M17 0h4M-17 0h-4M12-12l3-3M-12 12l-3 3M12 12l3 3M-12-12l-3-3"/></g></g></svg></div><div class="sun-times"><div><span data-icon="sunrise"></span><span>Sunrise</span><strong id="sunrise">—</strong></div><div><span data-icon="sunset"></span><span>Sunset</span><strong id="sunset">—</strong></div></div><div class="daylight-total"><span class="status-dot"></span><span id="daylight">Daylight hours are loading</span></div></section></div>
+        </div>
+        <footer><span>Whatever the weather, make it a good day.</span><span>Forecast data: <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo ↗</a><span class="footer-dot">·</span><a href="https://www.geonames.org/" target="_blank" rel="noopener noreferrer">GeoNames</a></span></footer>
+      </main>
+    </div>
+  </div>
+</body>
+</html>

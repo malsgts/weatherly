@@ -1,0 +1,233 @@
+data "aws_caller_identity" "current" {}
+data "aws_availability_zones" "available" { state = "available" }
+data "aws_iam_role" "cluster" { name = "${var.project}-cluster" }
+data "aws_iam_role" "nodes" { name = "${var.project}-nodes" }
+data "aws_ec2_managed_prefix_list" "cloudfront" { name = "com.amazonaws.global.cloudfront.origin-facing" }
+
+resource "aws_vpc" "main" {
+  cidr_block           = "10.42.0.0/16"
+  enable_dns_support   = true
+  enable_dns_hostnames = true
+  tags                 = { Name = var.project }
+}
+resource "aws_internet_gateway" "main" { vpc_id = aws_vpc.main.id }
+# A single development node uses public subnets to avoid a NAT gateway charge.
+# Its security groups expose no application port directly to the internet.
+resource "aws_subnet" "public" {
+  count                   = 2
+  vpc_id                  = aws_vpc.main.id
+  cidr_block              = cidrsubnet(aws_vpc.main.cidr_block, 4, count.index)
+  availability_zone       = data.aws_availability_zones.available.names[count.index]
+  map_public_ip_on_launch = true
+  tags                    = { Name = "${var.project}-public-${count.index + 1}", "kubernetes.io/role/elb" = "1" }
+}
+resource "aws_route_table" "public" {
+  vpc_id = aws_vpc.main.id
+  route {
+    cidr_block = "0.0.0.0/0"
+    gateway_id = aws_internet_gateway.main.id
+  }
+}
+resource "aws_route_table_association" "public" {
+  count          = 2
+  subnet_id      = aws_subnet.public[count.index].id
+  route_table_id = aws_route_table.public.id
+}
+resource "aws_cloudwatch_log_group" "cluster" {
+  name              = "/aws/eks/${var.project}/cluster"
+  retention_in_days = 7
+}
+resource "aws_eks_cluster" "main" {
+  name                      = var.project
+  role_arn                  = data.aws_iam_role.cluster.arn
+  version                   = var.kubernetes_version
+  enabled_cluster_log_types = ["api", "audit", "authenticator"]
+  access_config {
+    authentication_mode                         = "API"
+    bootstrap_cluster_creator_admin_permissions = false
+  }
+  upgrade_policy { support_type = "STANDARD" }
+  vpc_config {
+    subnet_ids              = aws_subnet.public[*].id
+    endpoint_private_access = true
+    endpoint_public_access  = true
+    public_access_cidrs     = [var.admin_cidr]
+  }
+  depends_on = [aws_cloudwatch_log_group.cluster, aws_route_table_association.public]
+}
+resource "aws_eks_access_entry" "admin" {
+  cluster_name  = aws_eks_cluster.main.name
+  principal_arn = var.admin_arn
+  type          = "STANDARD"
+}
+resource "aws_eks_access_policy_association" "admin" {
+  cluster_name  = aws_eks_cluster.main.name
+  principal_arn = aws_eks_access_entry.admin.principal_arn
+  policy_arn    = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy"
+  access_scope { type = "cluster" }
+}
+resource "aws_security_group" "alb" {
+  name        = "${var.project}-alb"
+  description = "HTTP only from CloudFront origin-facing addresses"
+  vpc_id      = aws_vpc.main.id
+  ingress {
+    from_port       = 80
+    to_port         = 80
+    protocol        = "tcp"
+    prefix_list_ids = [data.aws_ec2_managed_prefix_list.cloudfront.id]
+  }
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = [aws_vpc.main.cidr_block]
+  }
+}
+resource "aws_security_group" "nodes" {
+  name        = "${var.project}-node-app"
+  description = "Application NodePort accepts traffic only from the ALB"
+  vpc_id      = aws_vpc.main.id
+  ingress {
+    from_port       = 30080
+    to_port         = 30080
+    protocol        = "tcp"
+    security_groups = [aws_security_group.alb.id]
+  }
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
+resource "aws_launch_template" "nodes" {
+  name_prefix            = "${var.project}-"
+  vpc_security_group_ids = [aws_eks_cluster.main.vpc_config[0].cluster_security_group_id, aws_security_group.nodes.id]
+  metadata_options {
+    http_tokens                 = "required"
+    http_put_response_hop_limit = 1
+  }
+  block_device_mappings {
+    device_name = "/dev/xvda"
+    ebs {
+      volume_size           = 20
+      volume_type           = "gp3"
+      encrypted             = true
+      delete_on_termination = true
+    }
+  }
+  tag_specifications {
+    resource_type = "instance"
+    tags          = { Name = var.project, Project = var.project, Environment = "dev" }
+  }
+}
+resource "aws_eks_node_group" "main" {
+  cluster_name    = aws_eks_cluster.main.name
+  node_group_name = "dev"
+  node_role_arn   = data.aws_iam_role.nodes.arn
+  subnet_ids      = aws_subnet.public[*].id
+  instance_types  = [var.instance_type]
+  ami_type        = "AL2023_x86_64_STANDARD"
+  capacity_type   = "ON_DEMAND"
+  launch_template {
+    id      = aws_launch_template.nodes.id
+    version = aws_launch_template.nodes.latest_version
+  }
+  scaling_config {
+    desired_size = 1
+    min_size     = 1
+    max_size     = 2
+  }
+  update_config { max_unavailable = 1 }
+}
+resource "aws_eks_addon" "main" {
+  for_each                    = toset(["vpc-cni", "kube-proxy", "coredns"])
+  cluster_name                = aws_eks_cluster.main.name
+  addon_name                  = each.value
+  resolve_conflicts_on_create = "OVERWRITE"
+  resolve_conflicts_on_update = "PRESERVE"
+  depends_on                  = [aws_eks_node_group.main]
+}
+resource "aws_ecr_repository" "app" {
+  name                 = var.project
+  image_tag_mutability = "IMMUTABLE"
+  force_delete         = true
+  image_scanning_configuration { scan_on_push = true }
+  encryption_configuration { encryption_type = "AES256" }
+}
+# No expiration policy: keeping deployed digests prevents a new node from
+# losing access to an older release. Remove unused images deliberately.
+resource "aws_lb" "app" {
+  name               = var.project
+  internal           = false
+  load_balancer_type = "application"
+  security_groups    = [aws_security_group.alb.id]
+  subnets            = aws_subnet.public[*].id
+}
+resource "aws_lb_target_group" "app" {
+  name                 = var.project
+  port                 = 30080
+  protocol             = "HTTP"
+  target_type          = "instance"
+  vpc_id               = aws_vpc.main.id
+  deregistration_delay = 15
+  health_check {
+    path                = "/healthz"
+    healthy_threshold   = 2
+    unhealthy_threshold = 3
+    interval            = 15
+    matcher             = "200"
+  }
+}
+resource "aws_lb_listener" "http" {
+  load_balancer_arn = aws_lb.app.arn
+  port              = 80
+  protocol          = "HTTP"
+  default_action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.app.arn
+  }
+}
+# The ASG maintains ALB registrations when EKS replaces the development node.
+resource "aws_autoscaling_attachment" "app" {
+  autoscaling_group_name = aws_eks_node_group.main.resources[0].autoscaling_groups[0].name
+  lb_target_group_arn    = aws_lb_target_group.app.arn
+}
+resource "aws_cloudfront_distribution" "app" {
+  enabled         = true
+  is_ipv6_enabled = true
+  comment         = "${var.project} HTTPS weather app"
+  price_class     = "PriceClass_100"
+  origin {
+    domain_name = aws_lb.app.dns_name
+    origin_id   = "weatherly-alb"
+    custom_origin_config {
+      http_port              = 80
+      https_port             = 443
+      origin_protocol_policy = "http-only"
+      origin_ssl_protocols   = ["TLSv1.2"]
+    }
+  }
+  default_cache_behavior {
+    target_origin_id       = "weatherly-alb"
+    viewer_protocol_policy = "redirect-to-https"
+    allowed_methods        = ["GET", "HEAD", "OPTIONS"]
+    cached_methods         = ["GET", "HEAD"]
+    compress               = true
+    min_ttl                = 0
+    default_ttl            = 0
+    max_ttl                = 0
+    forwarded_values {
+      query_string = false
+      cookies { forward = "none" }
+    }
+  }
+  restrictions {
+    geo_restriction { restriction_type = "none" }
+  }
+  viewer_certificate { cloudfront_default_certificate = true }
+}
+output "cluster_name" { value = aws_eks_cluster.main.name }
+output "repository_url" { value = aws_ecr_repository.app.repository_url }
+output "app_url" { value = "https://${aws_cloudfront_distribution.app.domain_name}" }
+output "cloudfront_distribution_id" { value = aws_cloudfront_distribution.app.id }
