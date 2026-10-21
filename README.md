@@ -69,12 +69,16 @@ Prerequisites: AWS CLI with an authorized bootstrap identity, GitHub CLI signed 
 ```sh
 bash scripts/install-terraform.sh
 .tools/terraform -chdir=infra/bootstrap init
+# Read the exact immutable OIDC subject prefix for this newly created repository:
+gh api repos/OWNER/REPO/actions/oidc/customization/sub --jq .sub_claim_prefix
 .tools/terraform -chdir=infra/bootstrap plan \
-  -var='github_repository=OWNER/REPO' -out=bootstrap.tfplan
+  -var='github_repository=OWNER/REPO' \
+  -var='github_oidc_subject_prefix=repo:OWNER@OWNER_ID/REPO@REPO_ID' \
+  -out=bootstrap.tfplan
 .tools/terraform -chdir=infra/bootstrap apply bootstrap.tfplan
 ```
 
-If the account already has GitHub's OIDC provider, supply `existing_github_oidc_provider_arn` in the bootstrap plan to reuse it. Do not create a duplicate provider. Bootstrap creates encrypted/versioned private state storage, the cluster/node roles, an ECR-only build role, and a separate elevated infrastructure role trusted only by this repository's `main` branch. The infrastructure role has broad EC2/ELB/CloudFront management permissions and should be used in a **dedicated development AWS account**. It cannot edit the bootstrap roles and may pass only the fixed cluster/node roles.
+Use the exact subject prefix returned by the API. New repositories use immutable owner/repository IDs; older repositories can use `repo:OWNER/REPO`. See [GitHub's immutable OIDC subject documentation](https://docs.github.com/en/actions/reference/security/oidc#immutable-subject-claims). Save these inputs in ignored `infra/bootstrap/terraform.tfvars.json` for later plans. If the account already has GitHub's OIDC provider, supply `existing_github_oidc_provider_arn` in the bootstrap plan to reuse it. Do not create a duplicate provider. Bootstrap creates encrypted/versioned private state storage, the cluster/node roles, an ECR-only build role, and a separate elevated infrastructure role trusted only by this repository's `main` branch. The infrastructure role has broad EC2/ELB/CloudFront management permissions and should be used in a **dedicated development AWS account**. It cannot edit the bootstrap roles and may pass only the fixed cluster/node roles.
 
 3. Configure the project and migrate the bootstrap state after the bucket exists:
 
