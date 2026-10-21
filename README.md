@@ -68,6 +68,7 @@ Prerequisites: AWS CLI with an authorized bootstrap identity, GitHub CLI signed 
 
 ```sh
 bash scripts/install-terraform.sh
+bash scripts/install-kubectl.sh
 .tools/terraform -chdir=infra/bootstrap init
 # Read the exact immutable OIDC subject prefix for this newly created repository:
 gh api repos/OWNER/REPO/actions/oidc/customization/sub --jq .sub_claim_prefix
@@ -116,7 +117,7 @@ node scripts/bootstrap-argocd.mjs
 .tools/terraform -chdir=infra/cluster output -raw app_url
 ```
 
-This installs pinned Argo CD v3.5.6, creates the app namespace with restricted Pod Security, registers a read-only GitHub deploy key, pipes the key into a Kubernetes Secret without logging it, and applies a scoped Argo CD project/application. Local kubeconfig and the key stay under ignored `artifacts/`. Argo CD's interface stays private inside the cluster.
+This installs pinned Argo CD v3.5.6, creates the app namespace with restricted Pod Security, registers a read-only GitHub deploy key, pipes the key into a Kubernetes Secret without logging it, and applies a scoped Argo CD project/application. It uses the checksum-verified `.tools/kubectl` matching Kubernetes 1.36 when installed. Local kubeconfig and the key stay under ignored `artifacts/`. Argo CD's interface stays private inside the cluster.
 
 ## Ongoing changes
 
