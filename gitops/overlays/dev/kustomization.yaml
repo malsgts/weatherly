@@ -6,5 +6,5 @@ resources:
 # CI replaces this placeholder with an immutable ECR digest on deploy/dev.
 images:
   - name: weatherly
-    newName: weatherly
-    newTag: bootstrap
+    newName: 681942572647.dkr.ecr.us-east-1.amazonaws.com/weatherly-dev
+    digest: sha256:d5817ff511dd530f15c842ed04c15203de50544f3a2ac3301590dae29efa72ea
