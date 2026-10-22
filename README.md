@@ -2,7 +2,7 @@
 
 A calm, responsive local-weather app, with a complete development deployment path using GitHub, Terraform, Amazon EKS, ECR, and Argo CD.
 
-**Live app:** [Open Weatherly](https://d3gn34ccnvls1q.cloudfront.net/)
+**Deployment status:** The AWS development infrastructure was destroyed after verification on October 21, 2026. The hosted app and Argo CD endpoint are offline. Application source and deployment configuration are preserved.
 
 **Private repository:** [malsgts/weatherly](https://github.com/malsgts/weatherly)
 
@@ -133,3 +133,9 @@ This installs pinned Argo CD v3.5.6, creates the app namespace with restricted P
 - **Teardown:** inspect a destroy plan, then run `.tools/terraform -chdir=infra/cluster destroy`. This intentionally removes the app infrastructure and ECR images. Keep bootstrap identities and state storage until their retention is no longer needed.
 
 Production work would add private worker subnets, multiple nodes/AZs, restricted workload identities, origin TLS, budget alerts, and a reviewed production promotion process.
+
+## Re-create the development environment after teardown
+
+The App and Infrastructure GitHub workflows are disabled, and the old Argo CD deploy key has been revoked. Recreate the bootstrap resources and cluster using the deployment steps above, refresh the GitHub variables, then run `gh workflow enable app.yml --repo malsgts/weatherly` and `gh workflow enable infrastructure.yml --repo malsgts/weatherly`. Dispatch the App workflow to publish the first image, then rerun the Argo CD bootstrap helper. New CloudFront distributions receive a new application URL.
+
+Private Terraform state backups and the teardown verification report are retained locally under ignored `artifacts/teardown/`. The bootstrap state backend was migrated locally before its S3 bucket was deleted.
