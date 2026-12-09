@@ -2,7 +2,17 @@ data "aws_caller_identity" "current" {}
 data "aws_availability_zones" "available" { state = "available" }
 data "aws_iam_role" "cluster" { name = "${var.project}-cluster" }
 data "aws_iam_role" "nodes" { name = "${var.project}-nodes" }
+data "aws_iam_role" "flow_logs" { name = "${var.project}-flow-logs" }
 data "aws_ec2_managed_prefix_list" "cloudfront" { name = "com.amazonaws.global.cloudfront.origin-facing" }
+
+locals {
+  # Network policy enforcement backs the NetworkPolicies in gitops/base.
+  addon_configuration = {
+    "vpc-cni"    = jsonencode({ enableNetworkPolicy = "true" })
+    "kube-proxy" = null
+    "coredns"    = null
+  }
+}
 
 resource "aws_vpc" "main" {
   cidr_block           = "10.42.0.0/16"
@@ -11,6 +21,21 @@ resource "aws_vpc" "main" {
   tags                 = { Name = var.project }
 }
 resource "aws_internet_gateway" "main" { vpc_id = aws_vpc.main.id }
+# Adopting the default security group removes its allow-all rules, so nothing can use it by accident.
+resource "aws_default_security_group" "main" { vpc_id = aws_vpc.main.id }
+resource "aws_cloudwatch_log_group" "flow_logs" {
+  name              = "/aws/vpc/${var.project}/flow-logs"
+  retention_in_days = 7
+}
+# Rejected traffic only, which keeps log volume and cost low in development.
+resource "aws_flow_log" "main" {
+  vpc_id                   = aws_vpc.main.id
+  traffic_type             = "REJECT"
+  log_destination_type     = "cloud-watch-logs"
+  log_destination          = aws_cloudwatch_log_group.flow_logs.arn
+  iam_role_arn             = data.aws_iam_role.flow_logs.arn
+  max_aggregation_interval = 600
+}
 # A single development node uses public subnets to avoid a NAT gateway charge.
 # Its security groups expose no application port directly to the internet.
 resource "aws_subnet" "public" {
@@ -41,7 +66,7 @@ resource "aws_eks_cluster" "main" {
   name                      = var.project
   role_arn                  = data.aws_iam_role.cluster.arn
   version                   = var.kubernetes_version
-  enabled_cluster_log_types = ["api", "audit", "authenticator"]
+  enabled_cluster_log_types = ["api", "audit", "authenticator", "controllerManager", "scheduler"]
   access_config {
     authentication_mode                         = "API"
     bootstrap_cluster_creator_admin_permissions = false
@@ -71,12 +96,14 @@ resource "aws_security_group" "alb" {
   description = "HTTP only from CloudFront origin-facing addresses"
   vpc_id      = aws_vpc.main.id
   ingress {
+    description     = "HTTP from CloudFront origin-facing addresses"
     from_port       = 80
     to_port         = 80
     protocol        = "tcp"
     prefix_list_ids = [data.aws_ec2_managed_prefix_list.cloudfront.id]
   }
   egress {
+    description = "Forward to targets inside the VPC"
     from_port   = 0
     to_port     = 0
     protocol    = "-1"
@@ -88,12 +115,14 @@ resource "aws_security_group" "nodes" {
   description = "Application NodePort accepts traffic only from the ALB"
   vpc_id      = aws_vpc.main.id
   ingress {
+    description     = "Application NodePort from the ALB"
     from_port       = 30080
     to_port         = 30080
     protocol        = "tcp"
     security_groups = [aws_security_group.alb.id]
   }
   egress {
+    description = "Nodes pull images and reach AWS APIs over the internet gateway"
     from_port   = 0
     to_port     = 0
     protocol    = "-1"
@@ -140,10 +169,20 @@ resource "aws_eks_node_group" "main" {
   }
   update_config { max_unavailable = 1 }
 }
+# Use the add-on version AWS marks as default for this Kubernetes version, so
+# versions change only with a Kubernetes upgrade and show up in plans.
+data "aws_eks_addon_version" "main" {
+  for_each           = toset(keys(local.addon_configuration))
+  addon_name         = each.key
+  kubernetes_version = aws_eks_cluster.main.version
+  most_recent        = false
+}
 resource "aws_eks_addon" "main" {
-  for_each                    = toset(["vpc-cni", "kube-proxy", "coredns"])
+  for_each                    = toset(keys(local.addon_configuration))
   cluster_name                = aws_eks_cluster.main.name
-  addon_name                  = each.value
+  addon_name                  = each.key
+  addon_version               = data.aws_eks_addon_version.main[each.key].version
+  configuration_values        = local.addon_configuration[each.key]
   resolve_conflicts_on_create = "OVERWRITE"
   resolve_conflicts_on_update = "PRESERVE"
   depends_on                  = [aws_eks_node_group.main]
@@ -163,6 +202,8 @@ resource "aws_lb" "app" {
   load_balancer_type = "application"
   security_groups    = [aws_security_group.alb.id]
   subnets            = aws_subnet.public[*].id
+
+  drop_invalid_header_fields = true
 }
 resource "aws_lb_target_group" "app" {
   name                 = var.project
@@ -179,19 +220,64 @@ resource "aws_lb_target_group" "app" {
     matcher             = "200"
   }
 }
+# The CloudFront prefix list admits every CloudFront distribution, not only this one.
+# Requests are forwarded only when they carry this distribution's secret header.
 resource "aws_lb_listener" "http" {
   load_balancer_arn = aws_lb.app.arn
   port              = 80
   protocol          = "HTTP"
   default_action {
+    type = "fixed-response"
+    fixed_response {
+      content_type = "text/plain"
+      message_body = "Forbidden"
+      status_code  = "403"
+    }
+  }
+}
+resource "aws_lb_listener_rule" "cloudfront" {
+  listener_arn = aws_lb_listener.http.arn
+  priority     = 1
+  action {
     type             = "forward"
     target_group_arn = aws_lb_target_group.app.arn
+  }
+  condition {
+    http_header {
+      http_header_name = "X-Origin-Verify"
+      values           = [var.origin_verify_secret]
+    }
   }
 }
 # The ASG maintains ALB registrations when EKS replaces the development node.
 resource "aws_autoscaling_attachment" "app" {
   autoscaling_group_name = aws_eks_node_group.main.resources[0].autoscaling_groups[0].name
   lb_target_group_arn    = aws_lb_target_group.app.arn
+}
+# Honor the origin's Cache-Control and ETag headers: pages revalidate, versioned fonts cache for a year.
+resource "aws_cloudfront_cache_policy" "app" {
+  name        = "${var.project}-origin-headers"
+  min_ttl     = 0
+  default_ttl = 0
+  max_ttl     = 31536000
+  parameters_in_cache_key_and_forwarded_to_origin {
+    enable_accept_encoding_brotli = true
+    enable_accept_encoding_gzip   = true
+    cookies_config { cookie_behavior = "none" }
+    headers_config { header_behavior = "none" }
+    query_strings_config { query_string_behavior = "none" }
+  }
+}
+resource "aws_cloudfront_response_headers_policy" "app" {
+  name = "${var.project}-security-headers"
+  security_headers_config {
+    strict_transport_security {
+      access_control_max_age_sec = 63072000
+      include_subdomains         = true
+      preload                    = false
+      override                   = true
+    }
+  }
 }
 resource "aws_cloudfront_distribution" "app" {
   enabled         = true
@@ -207,26 +293,26 @@ resource "aws_cloudfront_distribution" "app" {
       origin_protocol_policy = "http-only"
       origin_ssl_protocols   = ["TLSv1.2"]
     }
+    custom_header {
+      name  = "X-Origin-Verify"
+      value = var.origin_verify_secret
+    }
   }
   default_cache_behavior {
-    target_origin_id       = "weatherly-alb"
-    viewer_protocol_policy = "redirect-to-https"
-    allowed_methods        = ["GET", "HEAD", "OPTIONS"]
-    cached_methods         = ["GET", "HEAD"]
-    compress               = true
-    min_ttl                = 0
-    default_ttl            = 0
-    max_ttl                = 0
-    forwarded_values {
-      query_string = false
-      cookies { forward = "none" }
-    }
+    target_origin_id           = "weatherly-alb"
+    viewer_protocol_policy     = "redirect-to-https"
+    allowed_methods            = ["GET", "HEAD", "OPTIONS"]
+    cached_methods             = ["GET", "HEAD"]
+    compress                   = true
+    cache_policy_id            = aws_cloudfront_cache_policy.app.id
+    response_headers_policy_id = aws_cloudfront_response_headers_policy.app.id
   }
   restrictions {
     geo_restriction { restriction_type = "none" }
   }
   viewer_certificate { cloudfront_default_certificate = true }
 }
+output "aws_region" { value = var.aws_region }
 output "cluster_name" { value = aws_eks_cluster.main.name }
 output "repository_url" { value = aws_ecr_repository.app.repository_url }
 output "app_url" { value = "https://${aws_cloudfront_distribution.app.domain_name}" }
