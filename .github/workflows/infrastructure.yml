@@ -12,7 +12,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: weatherly-terraform-dev
+  group: weatherly-terraform-${{ github.event.pull_request.number || 'dev' }}
   cancel-in-progress: false
 jobs:
   validate:
@@ -28,7 +28,7 @@ jobs:
       - run: terraform -chdir=infra/cluster init -backend=false -input=false
       - run: terraform -chdir=infra/cluster validate
   deploy:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: vars.AWS_DEPLOYMENT_ENABLED == 'true' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     needs: validate
     runs-on: ubuntu-latest
     permissions:
