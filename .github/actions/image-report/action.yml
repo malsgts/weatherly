@@ -32,13 +32,12 @@ runs:
           ${{ runner.temp }}/weatherly.grype.json
         if-no-files-found: error
         retention-days: 30
-    - name: Block fixable high and critical vulnerabilities
+    - name: Block high and critical vulnerabilities
       shell: bash
       run: |
         jq -e '
           .matches | arrays |
-          map(select(.vulnerability.fix.state == "fixed" and
-              (.vulnerability.severity == "High" or .vulnerability.severity == "Critical"))) |
+          map(select(.vulnerability.severity == "High" or .vulnerability.severity == "Critical")) |
           if length == 0 then true else
             map({package: .artifact.name, id: .vulnerability.id, severity: .vulnerability.severity}) |
             error(tostring)

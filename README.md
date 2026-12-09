@@ -113,7 +113,7 @@ git commit -m 'Build Weatherly with AWS Kubernetes GitOps deployment'
 git push -u origin main
 ```
 
-The App workflow tests the code, validates the Kubernetes manifests (kubeconform) and configuration (Checkov), then builds a Linux/amd64 image, smoke-tests it, scans it for fixable high/critical vulnerabilities, pushes that same image, records a signed build-provenance attestation, and commits its immutable digest to `codex/deploy-dev`. The build role has no Kubernetes deployment permissions. Actions are pinned to commit SHAs. Dependabot proposes grouped dependency updates after a short cooldown.
+The App workflow tests the code, validates the Kubernetes manifests (kubeconform) and configuration (Checkov), then builds a Linux/amd64 image, smoke-tests it, scans it for high and critical vulnerabilities, pushes that same image, records a signed build-provenance attestation, and commits its immutable digest to `codex/deploy-dev`. The build role has no Kubernetes deployment permissions. Actions are pinned to commit SHAs. Dependabot proposes grouped dependency updates after a short cooldown.
 
 5. After the initial App workflow succeeds, bootstrap Argo CD and its read-only deploy key:
 
@@ -143,9 +143,9 @@ Private Terraform state backups and the teardown verification report are retaine
 
 ## Security checks
 
-PRs run ESLint, Dependency Review (high and critical advisory threshold), and zizmor (high severity and high confidence). GitHub CodeQL default setup analyzes JavaScript and Actions on pull requests, default-branch updates, and weekly using the extended query suite. Use the Security tab to triage new alerts.
+PRs run ESLint, Dependency Review (high and critical advisory threshold), and zizmor (high severity and high confidence). GitHub CodeQL default setup analyzes JavaScript and Actions on pull requests, default-branch updates, and weekly using the extended query suite. The main branch requires both language analysis jobs. If GitHub omits the scans on a Dependabot-authored update, a maintainer can push a reviewed commit to the PR branch to trigger them. Verify that both analyses completed on the current commit before merging.
 
-The App workflow inventories each tested image with Syft and stores its SPDX SBOM and complete Grype JSON report in Actions artifacts for 30 days. Fixable high and critical findings fail the job after the report is uploaded. Release reports reference the run and commit; the release job signs an SBOM attestation against the published registry digest. The ZAP baseline spiders the local test container on an isolated network and retains passive findings for 14 days. Warnings are for triage; scanner errors fail CI. Edge headers such as HSTS are applied by CloudFront and can only be verified after deployment.
+The App workflow inventories each tested image with Syft and stores its SPDX SBOM and complete Grype JSON report in Actions artifacts for 30 days. High and critical findings fail the job after the report is uploaded, including findings without a published fix. The runtime image contains Node, its Alpine libraries, CA roots, and the app. The APK database is retained for vulnerability matching. Release reports reference the run and commit; the release job signs an SBOM attestation against the published registry digest. The ZAP baseline spiders the local test container on an isolated network and retains passive findings for 14 days. Warnings are for triage; scanner errors fail CI. Edge headers such as HSTS are applied by CloudFront and can only be verified after deployment.
 
 ### Registry scanning on redeployment
 
