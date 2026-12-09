@@ -23,6 +23,8 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - run: npm run lint
       - run: npm run check
       - run: npm test
       - name: Validate Kubernetes manifests
@@ -37,14 +39,21 @@ jobs:
         run: |
           docker build -t weatherly:check .
           scripts/smoke-test.sh weatherly:check
-      - name: Scan the image for fixable vulnerabilities
-        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+      - uses: ./.github/actions/image-report
         with:
           image: weatherly:check
-          fail-build: true
-          severity-cutoff: high
-          only-fixed: true
-          output-format: table
+          artifact: image-check-${{ github.sha }}-${{ github.run_attempt }}
+      - name: Passive HTTP baseline
+        id: zap
+        run: scripts/zap-baseline.sh weatherly:check "$RUNNER_TEMP/zap"
+      - name: Retain baseline findings
+        if: ${{ !cancelled() && steps.zap.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zap-baseline
+          path: ${{ runner.temp }}/zap/baseline.*
+          if-no-files-found: warn
+          retention-days: 14
   deploy:
     name: deploy
     if: vars.AWS_DEPLOYMENT_ENABLED == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
@@ -65,7 +74,7 @@ jobs:
       IMAGE: ${{ vars.ECR_REPOSITORY }}:sha-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       # Credentials stay configured here because the last step pushes to codex/deploy-dev.
-      # This job uploads no artifacts, so they cannot leak that way.
+      # Report uploads select specific files outside the checkout.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 # zizmor: ignore[artipacked]
         with:
           fetch-depth: 0
@@ -78,14 +87,10 @@ jobs:
         run: docker build --platform linux/amd64 -t "$IMAGE" .
       - name: Smoke-test the release image
         run: scripts/smoke-test.sh "$IMAGE"
-      - name: Scan the release image for fixable vulnerabilities
-        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+      - uses: ./.github/actions/image-report
         with:
           image: ${{ env.IMAGE }}
-          fail-build: true
-          severity-cutoff: high
-          only-fixed: true
-          output-format: table
+          artifact: release-image-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
           role-to-assume: ${{ vars.AWS_BUILD_ROLE_ARN }}
@@ -98,6 +103,10 @@ jobs:
           digest="$(docker push "$IMAGE" | tee /dev/stderr | sed -n 's/.*digest: \(sha256:[a-f0-9]\{64\}\).*/\1/p' | tail -n 1)"
           [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo 'Could not read the pushed image digest.' >&2; exit 1; }
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Identify the published image in the release report
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: echo "Release image for this run is $ECR_REPOSITORY@$DIGEST" >> "$GITHUB_STEP_SUMMARY"
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:

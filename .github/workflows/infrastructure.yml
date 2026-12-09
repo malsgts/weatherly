@@ -32,6 +32,8 @@ jobs:
       - run: terraform -chdir=infra/bootstrap validate
       - run: terraform -chdir=infra/cluster init -backend=false -input=false
       - run: terraform -chdir=infra/cluster validate
+      - run: terraform -chdir=infra/registry-security init -backend=false -input=false -lockfile=readonly
+      - run: terraform -chdir=infra/registry-security validate
   plan:
     name: plan
     if: vars.AWS_DEPLOYMENT_ENABLED == 'true' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'

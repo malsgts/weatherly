@@ -20,10 +20,18 @@ updates:
     directories:
       - /infra/cluster
       - /infra/bootstrap
+      - /infra/registry-security
     schedule:
       interval: weekly
     cooldown:
       default-days: 7
     groups:
       terraform-providers:
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      lint-tooling:
         patterns: ["*"]

@@ -109,7 +109,7 @@ async function loadWeather(target) {
     if (!validateForecast(payload)) throw new Error('incomplete-forecast');
     if (generation !== locationGeneration) return;
     data = payload; loadedLocation = target; save('weatherly-location', target); renderWeather();
-  } catch (error) {
+  } catch {
     if (generation !== locationGeneration) return;
     if (data && loadedLocation) location = loadedLocation;
     notice(`We couldn’t load ${target.name}’s weather. ${data ? 'Your previous forecast is still displayed. ' : ''}Check your connection and try again.`, false);
@@ -138,7 +138,7 @@ async function searchCity(query, generation) {
     if (!results.length) return showSearchMessage('No cities found. Try a nearby city or add the country.');
     $('search-results').innerHTML = results.map((item, index) => `<button id="result-${index}" class="search-result" type="button" role="option" aria-selected="false" data-result="${index}">${icon('pin')}<span>${esc(item.name)}<small>${esc([item.admin1, item.country].filter(Boolean).join(', '))}</small></span></button>`).join('');
     $('search-results').hidden = false; $('city-search').setAttribute('aria-expanded', 'true');
-  } catch (error) { if (generation === searchGeneration) showSearchMessage('City search is unavailable. Try a quick location or search again.'); }
+  } catch { if (generation === searchGeneration) showSearchMessage('City search is unavailable. Try a quick location or search again.'); }
   finally { clearTimeout(timeout); }
 }
 function chooseResult(index) { const target = results[index]; if (!target) return; closeSearch(); $('city-search').value = ''; loadWeather(target); }
