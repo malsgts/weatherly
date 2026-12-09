@@ -66,7 +66,7 @@ function renderWeather() {
   text('updated-at', `Updated ${formatTime(current.time, timezone)} · Local time`);
   text('live-label', Date.now() / 1000 - current.time > 7200 ? 'Earlier forecast' : 'Latest forecast');
   const hours = nextHours(data.hourly, current.time);
-  $('hourly-list').innerHTML = hours.map((hour, i) => `<article class="hour-item"><div class="hour-time">${i === 0 ? 'Now' : esc(formatTime(hour.time, timezone, { minute: undefined }))}</div><div class="hour-icon" title="${esc(condition(hour.code, hour.isDay)[0])}">${weatherIcon(condition(hour.code, hour.isDay)[1])}</div><div class="hour-temp">${temperature(hour.temperature, unit)}°</div><div class="hour-rain">${icon('drop')}${hour.rain ?? '—'}%</div></article>`).join('');
+  $('hourly-list').innerHTML = hours.map((hour, i) => `<article class="hour-item"><div class="hour-time">${i === 0 ? 'Now' : esc(formatTime(hour.time, timezone, { minute: undefined }))}</div><div class="hour-icon" title="${esc(condition(hour.code, hour.isDay)[0])}">${weatherIcon(condition(hour.code, hour.isDay)[1])}</div><div class="hour-temp">${temperature(hour.temperature, unit)}°</div><div class="hour-rain">${icon('drop')}${esc(hour.rain ?? '—')}%</div></article>`).join('');
   $('hourly-list').scrollLeft = 0;
   const lows = daily.temperature_2m_min.filter(Number.isFinite);
   const highs = daily.temperature_2m_max.filter(Number.isFinite);
@@ -75,8 +75,10 @@ function renderWeather() {
     const low = daily.temperature_2m_min[i], high = daily.temperature_2m_max[i];
     const summary = condition(daily.weather_code[i]);
     const weekday = i === 0 ? 'Today' : forecastDay(current.time, timezone, i);
-    return `<div class="day-row"><span class="day-name">${weekday}</span><span class="day-weather" aria-label="${esc(summary[0])}">${weatherIcon(summary[1])}</span><span class="day-description">${esc(summary[0])}</span><div class="day-temperatures"><span>${temperature(low, unit)}°</span><span class="temp-track"><i style="left:${Number.isFinite(low) ? (low - min) / range * 100 : 0}%;width:${Number.isFinite(high) && Number.isFinite(low) ? Math.max(6, (high - low) / range * 100) : 0}%"></i></span><span>${temperature(high, unit)}°</span></div><span class="day-rain">${icon('drop')}${daily.precipitation_probability_max[i] ?? '—'}%</span></div>`;
+    return `<div class="day-row"><span class="day-name">${esc(weekday)}</span><span class="day-weather" aria-label="${esc(summary[0])}">${weatherIcon(summary[1])}</span><span class="day-description">${esc(summary[0])}</span><div class="day-temperatures"><span>${temperature(low, unit)}°</span><span class="temp-track"><i data-left="${Number.isFinite(low) ? (low - min) / range * 100 : 0}" data-width="${Number.isFinite(high) && Number.isFinite(low) ? Math.max(6, (high - low) / range * 100) : 0}"></i></span><span>${temperature(high, unit)}°</span></div><span class="day-rain">${icon('drop')}${esc(daily.precipitation_probability_max[i] ?? '—')}%</span></div>`;
   }).join('');
+  // Set bar geometry through the CSSOM so the CSP needs no 'unsafe-inline' styles.
+  $('daily-list').querySelectorAll('.temp-track i').forEach((bar) => { bar.style.left = `${Number(bar.dataset.left)}%`; bar.style.width = `${Number(bar.dataset.width)}%`; });
   const sunrise = daily.sunrise[0], sunset = daily.sunset[0];
   text('sunrise', formatTime(sunrise, timezone)); text('sunset', formatTime(sunset, timezone));
   const duration = sunset - sunrise;
