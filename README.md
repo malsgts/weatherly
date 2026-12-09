@@ -136,6 +136,6 @@ Production work would add private worker subnets, multiple nodes/AZs, restricted
 
 ## Re-create the development environment after teardown
 
-The App and Infrastructure GitHub workflows are disabled, and the old Argo CD deploy key has been revoked. Recreate the bootstrap resources and cluster using the deployment steps above, refresh the GitHub variables, then run `gh workflow enable app.yml --repo malsgts/weatherly` and `gh workflow enable infrastructure.yml --repo malsgts/weatherly`. Dispatch the App workflow to publish the first image, then rerun the Argo CD bootstrap helper. New CloudFront distributions receive a new application URL.
+The App and Infrastructure workflows run PR checks. AWS deployment jobs require the repository variable `AWS_DEPLOYMENT_ENABLED` to be `true`. The old Argo CD deploy key was revoked. After recreating the bootstrap resources and cluster, refresh the GitHub variables and set `AWS_DEPLOYMENT_ENABLED=true`. Dispatch the App workflow to publish the first image, then rerun the Argo CD bootstrap helper. New CloudFront distributions receive a new application URL.
 
 Private Terraform state backups and the teardown verification report are retained locally under ignored `artifacts/teardown/`. The bootstrap state backend was migrated locally before its S3 bucket was deleted.
