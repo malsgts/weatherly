@@ -1,0 +1,46 @@
+name: Image security report
+description: Inventory a local Docker image and retain all vulnerability matches.
+inputs:
+  image:
+    description: Local image to inspect
+    required: true
+  artifact:
+    description: Name for the retained scan evidence
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+      with:
+        image: ${{ inputs.image }}
+        format: spdx-json
+        output-file: ${{ runner.temp }}/weatherly.spdx.json
+        upload-artifact: false
+        upload-release-assets: false
+    - uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+      with:
+        image: ${{ inputs.image }}
+        fail-build: false
+        only-fixed: false
+        output-format: json
+        output-file: ${{ runner.temp }}/weatherly.grype.json
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.artifact }}
+        path: |
+          ${{ runner.temp }}/weatherly.spdx.json
+          ${{ runner.temp }}/weatherly.grype.json
+        if-no-files-found: error
+        retention-days: 30
+    - name: Block fixable high and critical vulnerabilities
+      shell: bash
+      run: |
+        jq -e '
+          .matches | arrays |
+          map(select(.vulnerability.fix.state == "fixed" and
+              (.vulnerability.severity == "High" or .vulnerability.severity == "Critical"))) |
+          if length == 0 then true else
+            map({package: .artifact.name, id: .vulnerability.id, severity: .vulnerability.severity}) |
+            error(tostring)
+          end
+        ' "$RUNNER_TEMP/weatherly.grype.json"

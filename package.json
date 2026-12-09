@@ -8,7 +8,15 @@
     "start": "node server.mjs",
     "dev": "node --watch server.mjs",
     "test": "node --test",
-    "check": "node --check server.mjs && node --check public/app.js && node --check public/weather.js"
+    "check": "node --check server.mjs && node --check public/app.js && node --check public/weather.js",
+    "lint": "eslint public scripts test server.mjs eslint.config.mjs --max-warnings=0"
   },
-  "engines": { "node": ">=22" }
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.16.0",
+    "globals": "17.15.0"
+  }
 }

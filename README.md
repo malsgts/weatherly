@@ -19,7 +19,7 @@ The app uses Open-Meteo's free, noncommercial API for this development project. 
 
 ## Local development
 
-Requires Node.js 22 or newer. There are no npm dependencies.
+Use the Node.js version in `.nvmrc`. Run `npm ci --ignore-scripts` to install the development linter. The application has no runtime npm dependencies.
 
 ```sh
 npm start
@@ -140,3 +140,15 @@ Production work would add private worker subnets, multiple nodes/AZs, restricted
 The App and Infrastructure workflows run PR checks. AWS deployment jobs require the repository variable `AWS_DEPLOYMENT_ENABLED` to be `true`. The old Argo CD deploy key was revoked. Re-apply the bootstrap stack first: GitHub roles now trust environments instead of the `main` branch directly. After recreating the bootstrap resources and cluster, re-run `scripts/harden-github.mjs` and `scripts/configure-github.mjs`, and set `AWS_DEPLOYMENT_ENABLED=true`. The archived deployment branch is locked. Before publishing, configure a dedicated release identity in the branch ruleset and give the release workflow its credentials. Then dispatch the App workflow and rerun the Argo CD bootstrap helper. New CloudFront distributions receive a new application URL.
 
 Private Terraform state backups and the teardown verification report are retained locally under ignored `artifacts/teardown/`. The bootstrap state backend was migrated locally before its S3 bucket was deleted.
+
+## Security checks
+
+PRs run ESLint, Dependency Review (high and critical advisory threshold), and zizmor (high severity and high confidence). GitHub CodeQL default setup analyzes JavaScript and Actions on pull requests, default-branch updates, and weekly using the extended query suite. Use the Security tab to triage new alerts.
+
+The App workflow inventories each tested image with Syft and stores its SPDX SBOM and complete Grype JSON report in Actions artifacts for 30 days. Fixable high and critical findings fail the job after the report is uploaded. Release reports reference the run and commit; the release job signs an SBOM attestation against the published registry digest. The ZAP baseline spiders the local test container on an isolated network and retains passive findings for 14 days. Warnings are for triage; scanner errors fail CI. Edge headers such as HSTS are applied by CloudFront and can only be verified after deployment.
+
+### Registry scanning on redeployment
+
+The separate Terraform root `infra/registry-security` enables Inspector-backed continuous ECR scanning for repositories matching the Weatherly filter. ECR owns one scanning policy per account and region, and Inspector usage can incur charges. In a shared registry, incorporate the rule into its existing owner's configuration to preserve other repositories' coverage.
+
+In the dedicated dev account, after recreating the backend bucket and before publishing the first image, inspect the regional policy with `aws ecr get-registry-scanning-configuration --region us-east-1`. Initialize the registry-security root with the same bucket and region as the cluster backend, review its Terraform plan, then apply it with a registry administrator. Its state is separate from the app cluster and its lifecycle is managed independently. Confirm continuous coverage in ECR/Inspector after publishing.
