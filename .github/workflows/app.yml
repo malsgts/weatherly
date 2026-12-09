@@ -103,10 +103,13 @@ jobs:
           digest="$(docker push "$IMAGE" | tee /dev/stderr | sed -n 's/.*digest: \(sha256:[a-f0-9]\{64\}\).*/\1/p' | tail -n 1)"
           [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo 'Could not read the pushed image digest.' >&2; exit 1; }
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
-      - name: Identify the published image in the release report
-        env:
-          DIGEST: ${{ steps.image.outputs.digest }}
-        run: echo "Release image for this run is $ECR_REPOSITORY@$DIGEST" >> "$GITHUB_STEP_SUMMARY"
+      - name: Attest the SBOM for the published digest
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-name: ${{ env.ECR_REPOSITORY }}
+          subject-digest: ${{ steps.image.outputs.digest }}
+          sbom-path: ${{ runner.temp }}/weatherly.spdx.json
+          push-to-registry: false
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:

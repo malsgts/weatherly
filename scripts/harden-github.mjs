@@ -70,7 +70,8 @@ step('Ruleset for main: pull request with passing tests, no force-push or deleti
     { type: 'deletion' },
     { type: 'non_fast_forward' },
     { type: 'pull_request', parameters: { required_approving_review_count: requiredApprovals, dismiss_stale_reviews_on_push: true, require_code_owner_review: false, require_last_push_approval: false, required_review_thread_resolution: true } },
-    { type: 'required_status_checks', parameters: { strict_required_status_checks_policy: true, required_status_checks: ['test', 'validate'].map(context => ({ context, integration_id: githubActionsAppId })) } }
+    { type: 'code_scanning', parameters: { code_scanning_tools: [{ tool: 'CodeQL', security_alerts_threshold: 'high_or_higher', alerts_threshold: 'errors' }] } },
+    { type: 'required_status_checks', parameters: { strict_required_status_checks_policy: true, required_status_checks: ['test', 'validate', 'Workflow security', 'Dependency review'].map(context => ({ context, integration_id: githubActionsAppId })) } }
   ]
 }));
 // Publishing stays locked until a dedicated release identity is configured.

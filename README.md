@@ -145,7 +145,7 @@ Private Terraform state backups and the teardown verification report are retaine
 
 PRs run ESLint, Dependency Review (high and critical advisory threshold), and zizmor (high severity and high confidence). GitHub CodeQL default setup analyzes JavaScript and Actions on pull requests, default-branch updates, and weekly using the extended query suite. Use the Security tab to triage new alerts.
 
-The App workflow inventories each tested image with Syft and stores its SPDX SBOM and complete Grype JSON report in Actions artifacts for 30 days. Fixable high and critical findings fail the job after the report is uploaded. Release reports reference the run and commit; the release job summary records the published registry digest. The ZAP baseline spiders the local test container on an isolated network and retains passive findings for 14 days. Warnings are for triage; scanner errors fail CI. Edge headers such as HSTS are applied by CloudFront and can only be verified after deployment.
+The App workflow inventories each tested image with Syft and stores its SPDX SBOM and complete Grype JSON report in Actions artifacts for 30 days. Fixable high and critical findings fail the job after the report is uploaded. Release reports reference the run and commit; the release job signs an SBOM attestation against the published registry digest. The ZAP baseline spiders the local test container on an isolated network and retains passive findings for 14 days. Warnings are for triage; scanner errors fail CI. Edge headers such as HSTS are applied by CloudFront and can only be verified after deployment.
 
 ### Registry scanning on redeployment
 
