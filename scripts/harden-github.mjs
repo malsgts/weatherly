@@ -6,7 +6,6 @@ import { execFileSync } from 'node:child_process';
 const [repository, reviewerArgument] = process.argv.slice(2);
 if (!/^[\w.-]+\/[\w.-]+$/.test(repository || '')) throw new Error('Usage: node scripts/harden-github.mjs owner/repository [reviewer-login]');
 const githubActionsAppId = 15368;
-const adminRoleId = 5;
 
 function api(method, path, body) {
   const args = ['api', '-X', method, path, '-H', 'Accept: application/vnd.github+json'];
@@ -34,7 +33,7 @@ step('Approval before workflows run for outside contributors', () => api('PUT', 
 // The AWS roles trust these environments, so only main-branch jobs in them get AWS credentials.
 const environments = [
   { name: 'dev-build', reviewers: [] },
-  { name: 'dev-infra-plan', reviewers: [] },
+  { name: 'dev-infra-plan', reviewers: [{ type: 'User', id: reviewer.id }] },
   { name: 'dev-infra', reviewers: [{ type: 'User', id: reviewer.id }] }
 ];
 for (const environment of environments) {
@@ -56,6 +55,11 @@ function upsertRuleset(ruleset) {
   const existing = api('GET', `repos/${repository}/rulesets`).find((item) => item.name === ruleset.name);
   return existing ? api('PUT', `repos/${repository}/rulesets/${existing.id}`, ruleset) : api('POST', `repos/${repository}/rulesets`, ruleset);
 }
+// Preserve the repository's reviewer requirement when reapplying the other rules.
+const mainRules = api('GET', `repos/${repository}/rules/branches/main`);
+const requiredApprovals = Math.max(0, ...mainRules
+  .filter(rule => rule.type === 'pull_request')
+  .map(rule => rule.parameters.required_approving_review_count));
 step('Ruleset for main: pull request with passing tests, no force-push or deletion', () => upsertRuleset({
   name: 'main',
   target: 'branch',
@@ -65,27 +69,16 @@ step('Ruleset for main: pull request with passing tests, no force-push or deleti
   rules: [
     { type: 'deletion' },
     { type: 'non_fast_forward' },
-    { type: 'pull_request', parameters: { required_approving_review_count: 0, dismiss_stale_reviews_on_push: true, require_code_owner_review: false, require_last_push_approval: false, required_review_thread_resolution: false } },
-    { type: 'required_status_checks', parameters: { strict_required_status_checks_policy: false, required_status_checks: [{ context: 'test', integration_id: githubActionsAppId }] } }
+    { type: 'pull_request', parameters: { required_approving_review_count: requiredApprovals, dismiss_stale_reviews_on_push: true, require_code_owner_review: false, require_last_push_approval: false, required_review_thread_resolution: true } },
+    { type: 'required_status_checks', parameters: { strict_required_status_checks_policy: true, required_status_checks: ['test', 'validate'].map(context => ({ context, integration_id: githubActionsAppId })) } }
   ]
 }));
-// Argo CD deploys whatever lands on codex/deploy-dev, so only the App workflow (and admins, for rollbacks) may update it.
-step('Ruleset for codex/deploy-dev: only GitHub Actions and admins may push', () => {
-  const ruleset = {
-    name: 'deploy-dev',
-    target: 'branch',
-    enforcement: 'active',
-    conditions: { ref_name: { include: ['refs/heads/codex/deploy-dev'], exclude: [] } },
-    bypass_actors: [
-      { actor_id: githubActionsAppId, actor_type: 'Integration', bypass_mode: 'always' },
-      { actor_id: adminRoleId, actor_type: 'RepositoryRole', bypass_mode: 'always' }
-    ],
-    rules: [{ type: 'update' }, { type: 'deletion' }, { type: 'non_fast_forward' }]
-  };
-  try { upsertRuleset(ruleset); }
-  catch (error) {
-    // Fall back to blocking force-pushes and deletion if GitHub Actions cannot be a bypass actor here.
-    console.error('  GitHub Actions could not be added as a bypass actor; applying deletion and force-push protection only.');
-    upsertRuleset({ ...ruleset, bypass_actors: [ruleset.bypass_actors[1]], rules: [{ type: 'deletion' }, { type: 'non_fast_forward' }] });
-  }
-});
+// Publishing stays locked until a dedicated release identity is configured.
+step('Lock the retired deployment branch', () => upsertRuleset({
+  name: 'deploy-dev',
+  target: 'branch',
+  enforcement: 'active',
+  conditions: { ref_name: { include: ['refs/heads/codex/deploy-dev'], exclude: [] } },
+  bypass_actors: [],
+  rules: ['creation', 'update', 'deletion', 'non_fast_forward'].map(type => ({ type }))
+}));
