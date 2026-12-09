@@ -1,9 +1,16 @@
-FROM node:26-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb
-# Apply Alpine security fixes released since the pinned base image (Dependabot bumps the
-# digest weekly). The app has no npm dependencies, so the package managers are removed too.
-RUN apk upgrade --no-cache \
- && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
-      /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn* /usr/local/bin/yarn /usr/local/bin/yarnpkg
+FROM node:26-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb AS builder
+# Install only runtime libraries and CA roots into a new filesystem. Keep the APK
+# database and distribution metadata so scanners can identify the shipped packages.
+RUN mkdir -p /runtime/etc/apk/keys /runtime/usr/local/bin \
+ && cp /etc/apk/keys/* /runtime/etc/apk/keys/ \
+ && cp /etc/apk/repositories /runtime/etc/apk/ \
+ && apk --root /runtime --initdb --no-scripts --no-cache add musl libgcc libstdc++ libatomic ca-certificates-bundle \
+ && cp -L /etc/os-release /etc/alpine-release /runtime/etc/ \
+ && cp /usr/local/bin/node /runtime/usr/local/bin/ \
+ && chroot /runtime /usr/local/bin/node --version
+
+FROM scratch
+COPY --from=builder /runtime/ /
 WORKDIR /app
 ENV NODE_ENV=production PORT=8080
 # Files stay owned by root, so the runtime user cannot modify the application.
