@@ -1,7 +1,8 @@
 FROM node:26-alpine@sha256:40cd011b55415bc894e45b02fdd5a5dfde056921b7d23a64c74f80497af48797
-# The app has no npm dependencies; removing the package managers shrinks the image
-# and removes code that vulnerability scanners would otherwise flag.
-RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+# Apply Alpine security fixes released since the pinned base image (Dependabot bumps the
+# digest weekly). The app has no npm dependencies, so the package managers are removed too.
+RUN apk upgrade --no-cache \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
       /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /opt/yarn* /usr/local/bin/yarn /usr/local/bin/yarnpkg
 WORKDIR /app
 ENV NODE_ENV=production PORT=8080
