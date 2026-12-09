@@ -1,4 +1,4 @@
-FROM node:26-alpine@sha256:40cd011b55415bc894e45b02fdd5a5dfde056921b7d23a64c74f80497af48797
+FROM node:26-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb
 # Apply Alpine security fixes released since the pinned base image (Dependabot bumps the
 # digest weekly). The app has no npm dependencies, so the package managers are removed too.
 RUN apk upgrade --no-cache \
