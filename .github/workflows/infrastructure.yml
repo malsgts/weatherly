@@ -1,7 +1,7 @@
 name: Infrastructure
 on:
   pull_request:
-    paths: ["infra/**", ".github/workflows/infrastructure.yml"]
+    branches: [main]
   workflow_dispatch:
     inputs:
       operation:
