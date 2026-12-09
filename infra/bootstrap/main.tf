@@ -30,6 +30,14 @@ variable "existing_github_oidc_provider_arn" {
   default     = ""
   description = "Reuse an existing account-wide GitHub OIDC provider when present."
 }
+variable "github_oidc_subject_prefix" {
+  type        = string
+  description = "Exact sub_claim_prefix from GitHub's repository OIDC API, including immutable IDs for new repositories."
+  validation {
+    condition     = can(regex("^repo:[A-Za-z0-9_.-]+(@[0-9]+)?/[A-Za-z0-9_.-]+(@[0-9]+)?$", var.github_oidc_subject_prefix)) && replace(var.github_oidc_subject_prefix, "/@[0-9]+/", "") == "repo:${var.github_repository}"
+    error_message = "Use the exact OIDC repository subject prefix for github_repository."
+  }
+}
 provider "aws" {
   region = var.aws_region
   default_tags {
@@ -87,7 +95,7 @@ data "aws_iam_policy_document" "github_trust" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repository}:ref:refs/heads/main"]
+      values   = ["${var.github_oidc_subject_prefix}:ref:refs/heads/main"]
     }
   }
 }
