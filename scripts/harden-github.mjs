@@ -21,7 +21,8 @@ function step(name, action) {
 
 const repo = api('GET', `repos/${repository}`);
 const reviewerLogin = reviewerArgument || (repo.owner.type === 'User' ? repo.owner.login : api('GET', 'user').login);
-const reviewer = api('GET', `users/${reviewerLogin}`);
+// The repository response already carries the owner's ID; look up other reviewers only when named.
+const reviewer = reviewerLogin === repo.owner.login ? repo.owner : api('GET', `users/${reviewerLogin}`);
 
 step('Secret scanning and push protection', () => api('PATCH', `repos/${repository}`, {
   security_and_analysis: { secret_scanning: { status: 'enabled' }, secret_scanning_push_protection: { status: 'enabled' } }
