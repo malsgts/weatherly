@@ -75,12 +75,36 @@ resource "aws_s3_bucket_policy" "state" {
   bucket = aws_s3_bucket.state.id
   policy = jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Deny", Principal = "*", Action = "s3:*", Resource = [aws_s3_bucket.state.arn, "${aws_s3_bucket.state.arn}/*"], Condition = { Bool = { "aws:SecureTransport" = "false" } } }] })
 }
+# Keep recent state history for recovery without letting old versions accumulate forever.
+resource "aws_s3_bucket_lifecycle_configuration" "state" {
+  bucket = aws_s3_bucket.state.id
+  rule {
+    id     = "expire-old-state-versions"
+    status = "Enabled"
+    filter {}
+    noncurrent_version_expiration {
+      noncurrent_days           = 90
+      newer_noncurrent_versions = 20
+    }
+    abort_incomplete_multipart_upload { days_after_initiation = 7 }
+  }
+}
 resource "aws_iam_openid_connect_provider" "github" {
   count          = var.existing_github_oidc_provider_arn == "" ? 1 : 0
   url            = "https://token.actions.githubusercontent.com"
   client_id_list = ["sts.amazonaws.com"]
 }
+# Each role trusts exactly one purpose. A job reaches a role only by running in the
+# matching GitHub environment, and those environments accept only the main branch.
+# dev-infra also requires a reviewer before an apply job starts.
+locals {
+  github_role_subjects = {
+    build          = ["${var.github_oidc_subject_prefix}:environment:dev-build"]
+    infrastructure = ["${var.github_oidc_subject_prefix}:environment:dev-infra-plan", "${var.github_oidc_subject_prefix}:environment:dev-infra"]
+  }
+}
 data "aws_iam_policy_document" "github_trust" {
+  for_each = local.github_role_subjects
   statement {
     actions = ["sts:AssumeRoleWithWebIdentity"]
     principals {
@@ -95,7 +119,7 @@ data "aws_iam_policy_document" "github_trust" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["${var.github_oidc_subject_prefix}:ref:refs/heads/main"]
+      values   = each.value
     }
   }
 }
@@ -116,9 +140,20 @@ resource "aws_iam_role_policy_attachment" "nodes" {
   role       = aws_iam_role.nodes.name
   policy_arn = "arn:aws:iam::aws:policy/${each.value}"
 }
+# VPC flow logs deliver rejected-traffic records to CloudWatch Logs through this role.
+resource "aws_iam_role" "flow_logs" {
+  name               = "${var.project}-flow-logs"
+  assume_role_policy = jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Principal = { Service = "vpc-flow-logs.amazonaws.com" }, Action = "sts:AssumeRole", Condition = { StringEquals = { "aws:SourceAccount" = local.account } } }] })
+}
+resource "aws_iam_role_policy" "flow_logs" {
+  role = aws_iam_role.flow_logs.id
+  policy = jsonencode({ Version = "2012-10-17", Statement = [
+    { Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents", "logs:DescribeLogGroups", "logs:DescribeLogStreams"], Resource = ["arn:aws:logs:${var.aws_region}:${local.account}:log-group:/aws/vpc/${var.project}/flow-logs", "arn:aws:logs:${var.aws_region}:${local.account}:log-group:/aws/vpc/${var.project}/flow-logs:*"] }
+  ] })
+}
 resource "aws_iam_role" "build" {
   name               = "${var.project}-github-build"
-  assume_role_policy = data.aws_iam_policy_document.github_trust.json
+  assume_role_policy = data.aws_iam_policy_document.github_trust["build"].json
 }
 resource "aws_iam_role_policy" "build" {
   role = aws_iam_role.build.id
@@ -129,7 +164,7 @@ resource "aws_iam_role_policy" "build" {
 }
 resource "aws_iam_role" "infrastructure" {
   name               = "${var.project}-github-infra"
-  assume_role_policy = data.aws_iam_policy_document.github_trust.json
+  assume_role_policy = data.aws_iam_policy_document.github_trust["infrastructure"].json
 }
 resource "aws_iam_role_policy" "infrastructure" {
   role = aws_iam_role.infrastructure.id
@@ -140,11 +175,13 @@ resource "aws_iam_role_policy" "infrastructure" {
     { Effect = "Allow", Action = ["eks:*"], Resource = ["arn:aws:eks:${var.aws_region}:${local.account}:cluster/${var.project}", "arn:aws:eks:${var.aws_region}:${local.account}:nodegroup/${var.project}/*/*", "arn:aws:eks:${var.aws_region}:${local.account}:addon/${var.project}/*/*", "arn:aws:eks:${var.aws_region}:${local.account}:access-entry/${var.project}/*"] },
     { Effect = "Allow", Action = ["eks:ListClusters", "eks:DescribeAddonVersions", "eks:DescribeClusterVersions"], Resource = "*" },
     { Effect = "Allow", Action = ["ecr:*"], Resource = "arn:aws:ecr:${var.aws_region}:${local.account}:repository/${var.project}" },
-    { Effect = "Allow", Action = ["iam:GetRole", "iam:PassRole"], Resource = [aws_iam_role.cluster.arn, aws_iam_role.nodes.arn] },
+    { Effect = "Allow", Action = ["iam:GetRole", "iam:PassRole"], Resource = [aws_iam_role.cluster.arn, aws_iam_role.nodes.arn, aws_iam_role.flow_logs.arn] },
     { Effect = "Allow", Action = ["iam:CreateServiceLinkedRole"], Resource = "*", Condition = { StringEquals = { "iam:AWSServiceName" = ["eks.amazonaws.com", "eks-nodegroup.amazonaws.com", "elasticloadbalancing.amazonaws.com", "autoscaling.amazonaws.com"] } } },
     { Effect = "Allow", Action = ["s3:ListBucket"], Resource = aws_s3_bucket.state.arn },
     { Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject"], Resource = "${aws_s3_bucket.state.arn}/cluster/*" },
-    { Effect = "Allow", Action = ["s3:DeleteObject"], Resource = "${aws_s3_bucket.state.arn}/cluster/*.tflock" }
+    { Effect = "Allow", Action = ["s3:DeleteObject"], Resource = "${aws_s3_bucket.state.arn}/cluster/*.tflock" },
+    # Guardrail: EC2 and load balancer resources can be deleted only when Terraform tagged them for this project.
+    { Effect = "Deny", Action = ["ec2:Delete*", "ec2:TerminateInstances", "elasticloadbalancing:Delete*"], Resource = "*", Condition = { StringNotEquals = { "aws:ResourceTag/Project" = var.project } } }
   ] })
 }
 output "state_bucket" { value = aws_s3_bucket.state.id }
@@ -152,4 +189,5 @@ output "build_role_arn" { value = aws_iam_role.build.arn }
 output "infra_role_arn" { value = aws_iam_role.infrastructure.arn }
 output "cluster_role_arn" { value = aws_iam_role.cluster.arn }
 output "node_role_arn" { value = aws_iam_role.nodes.arn }
+output "flow_logs_role_arn" { value = aws_iam_role.flow_logs.arn }
 output "bootstrap_admin_arn" { value = data.aws_caller_identity.current.arn }

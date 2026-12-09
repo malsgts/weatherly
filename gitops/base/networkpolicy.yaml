@@ -1,0 +1,30 @@
+# Requires network policy enforcement in the VPC CNI add-on (enabled in infra/cluster).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: weatherly-http
+spec:
+  podSelector:
+    matchLabels:
+      app: weatherly
+  policyTypes:
+    - Ingress
+  ingress:
+    # ALB NodePort traffic and kubelet probes both come from VPC addresses.
+    # The app makes no outbound calls (browsers call Open-Meteo directly), so egress stays denied.
+    - from:
+        - ipBlock:
+            cidr: 10.42.0.0/16
+      ports:
+        - protocol: TCP
+          port: 8080

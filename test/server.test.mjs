@@ -17,4 +17,29 @@ test('HTTP server serves the app, health probes, and rejects unsafe requests', a
   assert.equal((await fetch(`${base}/%2e%2e%2fserver.mjs`)).status, 403);
   assert.equal((await fetch(base, { method: 'POST' })).status, 405);
   assert.equal(await (await fetch(base, { method: 'HEAD' })).text(), '');
+  assert.equal((await fetch(`${base}/fonts`)).status, 404);
+});
+
+test('static files revalidate with ETags and fonts are served with a long cache lifetime', async (t) => {
+  const server = createServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); }));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const first = await fetch(`${base}/app.js`);
+  const etag = first.headers.get('etag');
+  assert.match(etag, /^W\/"[0-9a-f]+-[0-9a-f]+"$/);
+  assert.equal(first.headers.get('cache-control'), 'no-cache');
+  assert.equal((await fetch(`${base}/app.js`, { headers: { 'If-None-Match': etag } })).status, 304);
+  const font = await fetch(`${base}/fonts/manrope-latin-wght-5.3.2.woff2`);
+  assert.equal(font.status, 200);
+  assert.equal(font.headers.get('content-type'), 'font/woff2');
+  assert.match(font.headers.get('cache-control'), /immutable/);
+  const csp = first.headers.get('content-security-policy');
+  assert.doesNotMatch(csp, /unsafe-inline|googleapis|gstatic/);
+});
+
+test('keep-alive outlasts the load balancer idle timeout', () => {
+  const server = createServer();
+  assert.ok(server.keepAliveTimeout > 60_000);
+  assert.ok(server.headersTimeout > server.keepAliveTimeout);
 });
