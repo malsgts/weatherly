@@ -4,15 +4,26 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Wait a week after a release, so a compromised or broken version is usually caught first.
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns: ["*"]
   - package-ecosystem: docker
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 3
   - package-ecosystem: terraform
-    directory: /infra/cluster
+    directories:
+      - /infra/cluster
+      - /infra/bootstrap
     schedule:
       interval: weekly
-  - package-ecosystem: terraform
-    directory: /infra/bootstrap
-    schedule:
-      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      terraform-providers:
+        patterns: ["*"]

@@ -1,0 +1,53 @@
+# Checkov runs in the App workflow. Every skip below is a deliberate trade-off for this
+# single-node development environment; revisit them before any production use.
+directory:
+  - .
+framework:
+  - terraform
+  - kubernetes
+  - dockerfile
+  - github_actions
+  - secrets
+compact: true
+quiet: true
+skip-download: true
+skip-check:
+  # Kubernetes: the base manifests are completed by the dev overlay and CI.
+  - CKV_K8S_21  # namespace comes from gitops/overlays/dev
+  - CKV_K8S_43  # CI replaces the placeholder image with an immutable ECR digest
+  - CKV_K8S_15  # images are pinned by digest, so IfNotPresent is safe
+  - CKV_K8S_40  # UID 1000 matches the image user; no host paths are shared
+  # GitHub Actions: the only dispatch input chooses plan or apply, not build content.
+  - CKV_GHA_7
+  # Development cost and simplicity (documented in the README).
+  - CKV_AWS_130   # public subnets avoid a NAT gateway; security groups expose no app port
+  - CKV_AWS_382   # nodes need outbound internet for images and AWS APIs without a NAT gateway
+  - CKV_AWS_39    # public API endpoint is limited to the administrator /32
+  - CKV_AWS_339   # 1.37 is in EKS standard support; Checkov's version list lags AWS
+  - CKV_AWS_58    # EKS envelope-encrypts Kubernetes secrets by default; a customer KMS key is optional
+  - CKV_AWS_394   # two subnets use the first two AZ names; new AZs do not change them
+  - CKV_AWS_150   # the dev stack is meant to be destroyed easily
+  - CKV_AWS_158   # CloudWatch Logs encrypts at rest by default; KMS adds cost and key management
+  - CKV_AWS_338   # dev logs keep 7 days to limit cost
+  - CKV_AWS_136   # ECR encrypts with AES-256 by default
+  - CKV_AWS_145   # the state bucket uses SSE-S3 and denies non-TLS access
+  - CKV_AWS_144   # no cross-region replication for dev state
+  - CKV_AWS_18    # no access logging for the dev state bucket
+  - CKV2_AWS_62   # no event notifications needed for the state bucket
+  - CKV_AWS_91    # no ALB access logs in dev
+  - CKV_AWS_86    # no CloudFront access logs in dev
+  - CKV_AWS_68    # no WAF in dev; CloudFront and the origin header limit direct access
+  - CKV2_AWS_28   # same: no WAF in dev
+  - CKV2_AWS_47   # same: no WAF in dev
+  - CKV_AWS_374   # the app is meant to be reachable worldwide
+  - CKV_AWS_310   # single origin; no failover in dev
+  - CKV_AWS_305   # the origin serves / itself
+  - CKV2_AWS_15   # instance targets are registered by the managed node group's Auto Scaling group
+  # TLS: CloudFront terminates HTTPS. Origin TLS and a TLS 1.2 viewer minimum need a custom domain.
+  - CKV_AWS_2
+  - CKV_AWS_103
+  - CKV_AWS_378
+  - CKV2_AWS_20
+  - CKV_AWS_174
+  - CKV2_AWS_42
+  - CKV_AWS_259   # HSTS is set (2 years, includeSubDomains); preload is left off for a cloudfront.net name
