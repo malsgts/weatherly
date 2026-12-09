@@ -7,9 +7,11 @@ const artifacts = resolve(root, 'artifacts');
 await mkdir(artifacts, { recursive: true });
 const repository = (await readFile(resolve(artifacts, 'repository.txt'), 'utf8')).trim();
 const environment = { ...process.env, KUBECONFIG: resolve(artifacts, 'kubeconfig') };
+let kubectlBin = process.env.KUBECTL_BIN || resolve(root, '.tools/kubectl');
+try { await access(kubectlBin); } catch { kubectlBin = 'kubectl'; }
 const run = (command, args, options = {}) => execFileSync(command, args, { cwd: root, env: environment, stdio: 'inherit', ...options });
-const kubectl = (args, options) => run('kubectl', args, options);
-const manifest = (args) => run('kubectl', args, { stdio: ['ignore', 'pipe', 'inherit'] });
+const kubectl = (args, options) => run(kubectlBin, args, options);
+const manifest = (args) => run(kubectlBin, args, { stdio: ['ignore', 'pipe', 'inherit'] });
 run('aws', ['eks', 'update-kubeconfig', '--region', 'us-east-1', '--name', 'weatherly-dev', '--kubeconfig', environment.KUBECONFIG]);
 kubectl(['get', 'nodes']);
 for (const namespace of ['argocd', 'weatherly']) {

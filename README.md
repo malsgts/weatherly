@@ -2,6 +2,10 @@
 
 A calm, responsive local-weather app, with a complete development deployment path using GitHub, Terraform, Amazon EKS, ECR, and Argo CD.
 
+**Deployment status:** The AWS development infrastructure was destroyed after verification on October 21, 2026. The hosted app and Argo CD endpoint are offline. Application source and deployment configuration are preserved.
+
+**Private repository:** [malsgts/weatherly](https://github.com/malsgts/weatherly)
+
 ## App
 
 - Current temperature, feels-like temperature, humidity, wind, rain probability, and UV index.
@@ -68,13 +72,18 @@ Prerequisites: AWS CLI with an authorized bootstrap identity, GitHub CLI signed 
 
 ```sh
 bash scripts/install-terraform.sh
+bash scripts/install-kubectl.sh
 .tools/terraform -chdir=infra/bootstrap init
+# Read the exact immutable OIDC subject prefix for this newly created repository:
+gh api repos/OWNER/REPO/actions/oidc/customization/sub --jq .sub_claim_prefix
 .tools/terraform -chdir=infra/bootstrap plan \
-  -var='github_repository=OWNER/REPO' -out=bootstrap.tfplan
+  -var='github_repository=OWNER/REPO' \
+  -var='github_oidc_subject_prefix=repo:OWNER@OWNER_ID/REPO@REPO_ID' \
+  -out=bootstrap.tfplan
 .tools/terraform -chdir=infra/bootstrap apply bootstrap.tfplan
 ```
 
-If the account already has GitHub's OIDC provider, supply `existing_github_oidc_provider_arn` in the bootstrap plan to reuse it. Do not create a duplicate provider. Bootstrap creates encrypted/versioned private state storage, the cluster/node roles, an ECR-only build role, and a separate elevated infrastructure role trusted only by this repository's `main` branch. The infrastructure role has broad EC2/ELB/CloudFront management permissions and should be used in a **dedicated development AWS account**. It cannot edit the bootstrap roles and may pass only the fixed cluster/node roles.
+Use the exact subject prefix returned by the API. New repositories use immutable owner/repository IDs; older repositories can use `repo:OWNER/REPO`. See [GitHub's immutable OIDC subject documentation](https://docs.github.com/en/actions/reference/security/oidc#immutable-subject-claims). Save these inputs in ignored `infra/bootstrap/terraform.tfvars.json` for later plans. If the account already has GitHub's OIDC provider, supply `existing_github_oidc_provider_arn` in the bootstrap plan to reuse it. Do not create a duplicate provider. Bootstrap creates encrypted/versioned private state storage, the cluster/node roles, an ECR-only build role, and a separate elevated infrastructure role trusted only by this repository's `main` branch. The infrastructure role has broad EC2/ELB/CloudFront management permissions and should be used in a **dedicated development AWS account**. It cannot edit the bootstrap roles and may pass only the fixed cluster/node roles.
 
 3. Configure the project and migrate the bootstrap state after the bucket exists:
 
@@ -112,7 +121,7 @@ node scripts/bootstrap-argocd.mjs
 .tools/terraform -chdir=infra/cluster output -raw app_url
 ```
 
-This installs pinned Argo CD v3.5.6, creates the app namespace with restricted Pod Security, registers a read-only GitHub deploy key, pipes the key into a Kubernetes Secret without logging it, and applies a scoped Argo CD project/application. Local kubeconfig and the key stay under ignored `artifacts/`. Argo CD's interface stays private inside the cluster.
+This installs pinned Argo CD v3.5.6, creates the app namespace with restricted Pod Security, registers a read-only GitHub deploy key, pipes the key into a Kubernetes Secret without logging it, and applies a scoped Argo CD project/application. It uses the checksum-verified `.tools/kubectl` matching Kubernetes 1.36 when installed. Local kubeconfig and the key stay under ignored `artifacts/`. Argo CD's interface stays private inside the cluster.
 
 ## Ongoing changes
 
@@ -124,3 +133,9 @@ This installs pinned Argo CD v3.5.6, creates the app namespace with restricted P
 - **Teardown:** inspect a destroy plan, then run `.tools/terraform -chdir=infra/cluster destroy`. This intentionally removes the app infrastructure and ECR images. Keep bootstrap identities and state storage until their retention is no longer needed.
 
 Production work would add private worker subnets, multiple nodes/AZs, restricted workload identities, origin TLS, budget alerts, and a reviewed production promotion process.
+
+## Re-create the development environment after teardown
+
+The App and Infrastructure workflows run PR checks. AWS deployment jobs require the repository variable `AWS_DEPLOYMENT_ENABLED` to be `true`. The old Argo CD deploy key was revoked. After recreating the bootstrap resources and cluster, refresh the GitHub variables and set `AWS_DEPLOYMENT_ENABLED=true`. Dispatch the App workflow to publish the first image, then rerun the Argo CD bootstrap helper. New CloudFront distributions receive a new application URL.
+
+Private Terraform state backups and the teardown verification report are retained locally under ignored `artifacts/teardown/`. The bootstrap state backend was migrated locally before its S3 bucket was deleted.
